@@ -88,7 +88,7 @@ jobs:
 
           SHORT_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo '${{ github.sha }}')"
           TITLE="Droidify Build Started"
-          PRIORITY="low"
+          PRIORITY="min"
           TAGS="hourglass_flowing_sand,android"
           BODY="Started building Droidify (${SELECTED_RUNNER}) for commit ${SHORT_SHA} (${{ github.ref_name }})."
           ACTION="view, View Run, ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
@@ -201,7 +201,7 @@ jobs:
           SHORT_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo '${{ github.sha }}')"
           if [ "$JOB_STATUS" = "success" ]; then
             TITLE="Droidify Built Successfully"
-            PRIORITY="default"
+            PRIORITY="low"
             TAGS="white_check_mark,android"
             BODY="${APK_NAME:-Droidify APK} built on ${SELECTED_RUNNER} and published in ${ELAPSED} (${SHORT_SHA})."
           else
