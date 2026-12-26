@@ -23,11 +23,9 @@ import com.looker.droidify.utility.common.extension.dp
 import com.looker.droidify.utility.common.extension.getColorFromAttr
 import com.looker.droidify.utility.common.extension.inflate
 import com.looker.droidify.utility.common.extension.setTextSizeScaled
-import com.looker.droidify.utility.common.log
 import com.looker.droidify.utility.common.nullIfEmpty
 import com.looker.droidify.utility.extension.resources.TypefaceExtra
 import com.looker.droidify.widget.CursorRecyclerAdapter
-import kotlin.system.measureTimeMillis
 import com.google.android.material.R as MaterialR
 
 class AppListAdapter(
@@ -45,7 +43,7 @@ class AppListAdapter(
 
         init {
             itemView.setOnClickListener {
-                log(measureTimeMillis { onClick(getPackageName(absoluteAdapterPosition)) }, "Bench")
+                onClick(getPackageName(absoluteAdapterPosition))
             }
         }
     }
@@ -91,6 +89,7 @@ class AppListAdapter(
 
     var repositories: Map<Long, Repository> = emptyMap()
         set(value) {
+            if (field == value) return
             field = value
             notifyDataSetChanged()
         }

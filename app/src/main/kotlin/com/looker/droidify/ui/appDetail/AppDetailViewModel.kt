@@ -11,6 +11,7 @@ import com.looker.droidify.data.model.toPackageName
 import com.looker.droidify.database.Database
 import com.looker.droidify.datastore.CustomButtonRepository
 import com.looker.droidify.datastore.SettingsRepository
+import com.looker.droidify.datastore.get
 import com.looker.droidify.datastore.model.CustomButton
 import com.looker.droidify.datastore.model.InstallerType
 import com.looker.droidify.installer.InstallManager
@@ -62,8 +63,8 @@ class AppDetailViewModel @Inject constructor(
             privacyRepository.getRBLogs(packageName),
             privacyRepository.getLatestDownloadStats(packageName),
             repoAddress,
-            settingsRepository.data,
-        ) { products, repositories, installedItem, rblogs, downloads, suggestedAddress, settings ->
+            settingsRepository.get { (packageName in favouriteApps) to incompatibleVersions },
+        ) { products, repositories, installedItem, rblogs, downloads, suggestedAddress, (isFavourite, incompatibleVersions) ->
             val idAndRepos = repositories.associateBy { it.id }
             val filteredProducts = products.filter { product ->
                 idAndRepos[product.repositoryId] != null
@@ -74,8 +75,8 @@ class AppDetailViewModel @Inject constructor(
                 rblogs = rblogs,
                 downloads = downloads,
                 installedItem = installedItem,
-                isFavourite = packageName in settings.favouriteApps,
-                allowIncompatibleVersions = settings.incompatibleVersions,
+                isFavourite = isFavourite,
+                allowIncompatibleVersions = incompatibleVersions,
                 isSelf = packageName == BuildConfig.APPLICATION_ID,
                 addressIfUnavailable = suggestedAddress,
             )

@@ -30,9 +30,6 @@ data class ProductItem(
         data class Repository(val id: Long, val name: String) : Section
     }
 
-    private val supportedDpi = intArrayOf(120, 160, 240, 320, 480, 640)
-    private var deviceDpi: Int = -1
-
     fun icon(
         view: View,
         repository: Repository,
@@ -52,5 +49,11 @@ data class ProductItem(
             return "${repository.address}/$packageName/$metadataIcon"
         }
         return null
+    }
+
+    companion object {
+        private val supportedDpi = intArrayOf(120, 160, 240, 320, 480, 640)
+        @Volatile
+        private var deviceDpi: Int = -1
     }
 }

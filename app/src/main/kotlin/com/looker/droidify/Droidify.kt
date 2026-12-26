@@ -6,6 +6,7 @@ import android.content.IntentFilter
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import androidx.work.ExistingPeriodicWorkPolicy
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -42,7 +43,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectIndexed
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -65,7 +65,7 @@ class Droidify : Application(), SingletonImageLoader.Factory, Configuration.Prov
     lateinit var downloader: Downloader
 
     @Inject
-    lateinit var httpClient: OkHttpClient
+    lateinit var httpClient: dagger.Lazy<OkHttpClient>
 
     @Inject
     lateinit var workerFactory: HiltWorkerFactory
@@ -77,8 +77,10 @@ class Droidify : Application(), SingletonImageLoader.Factory, Configuration.Prov
         super.onCreate()
 
         val databaseUpdated = Database.init(this)
-        ProductPreferences.init(this, appScope)
         RepositoryUpdater.init(appScope, downloader)
+        appScope.launch(Dispatchers.IO) {
+            ProductPreferences.init(this@Droidify, appScope)
+        }
         listenApplications()
         checkLanguage()
         updatePreference()
@@ -91,13 +93,13 @@ class Droidify : Application(), SingletonImageLoader.Factory, Configuration.Prov
     }
 
     private fun listenApplications() {
-        val installedItems = packageManager
-            .getInstalledPackagesCompat()
-            ?.map { it.toInstalledItem() }
-        if (installedItems != null) {
-            Database.InstalledAdapter.putAll(installedItems)
-        }
-        appScope.launch {
+        appScope.launch(Dispatchers.IO) {
+            val installedItems = packageManager
+                .getInstalledPackagesCompat()
+                ?.map { it.toInstalledItem() }
+            if (installedItems != null) {
+                Database.InstalledAdapter.putAll(installedItems)
+            }
             registerReceiver(
                 InstalledAppReceiver(packageManager),
                 IntentFilter().apply {
@@ -134,28 +136,31 @@ class Droidify : Application(), SingletonImageLoader.Factory, Configuration.Prov
                 }
             }
             launch {
-                settingsRepository.get { cleanUpInterval }.collect {
-                    if (it == INFINITE) {
+                settingsRepository.get { cleanUpInterval }.collectIndexed { index, interval ->
+                    if (interval == INFINITE) {
                         CleanUpWorker.removeAllSchedules(applicationContext)
                     } else {
-                        CleanUpWorker.scheduleCleanup(applicationContext, it)
+                        val policy = if (index == 0) {
+                            ExistingPeriodicWorkPolicy.KEEP
+                        } else {
+                            ExistingPeriodicWorkPolicy.UPDATE
+                        }
+                        CleanUpWorker.scheduleCleanup(applicationContext, interval, policy)
                     }
                 }
             }
-            launch {
-                autoBackupManager.enabled.collect { enabled ->
+            launch(Dispatchers.IO) {
+                autoBackupManager.initialize()
+                autoBackupManager.enabled.collectIndexed { index, enabled ->
                     if (enabled) {
                         AutoBackupWorker.scheduleDaily(applicationContext)
-                    } else {
+                    } else if (index > 0) {
                         AutoBackupWorker.cancel(applicationContext)
                     }
                 }
             }
             launch {
-                combine(
-                    settingsRepository.get { favouriteApps },
-                    settingsRepository.get { enabledRepoIds },
-                ) { _, _ -> Unit }
+                settingsRepository.get { favouriteApps }
                     .drop(1)
                     .debounce(5_000)
                     .collect {
@@ -188,7 +193,7 @@ class Droidify : Application(), SingletonImageLoader.Factory, Configuration.Prov
             .error(getDrawableCompat(R.drawable.ic_cannot_load).asImage())
             .crossfade(350)
             .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { httpClient }))
+                add(OkHttpNetworkFetcherFactory(callFactory = { httpClient.get() }))
                 add(FallbackIconInterceptor())
             }
             .build()
@@ -201,9 +206,11 @@ private class FallbackIconInterceptor : Interceptor {
         val result = chain.proceed()
 
         if (result is SuccessResult) return result
+        val url = request.data as? String ?: return result
+        if (url.endsWith("/icon.png")) return result
 
         val fallbackIconUrl = request.newBuilder()
-            .data((request.data as String).replaceAfterLast('/', "icon.png"))
+            .data(url.replaceAfterLast('/', "icon.png"))
             .build()
         return chain.withRequest(fallbackIconUrl).proceed()
     }

@@ -23,10 +23,13 @@ android {
         versionName = "0.7.9"
         versionCode = 790
 
+        buildConfigField("String[]", "DETECTED_LOCALES", "{\"en\"}")
         testInstrumentationRunner = "com.looker.droidify.TestRunner"
     }
 
-    androidResources.generateLocaleConfig = true
+    androidResources {
+        localeFilters += listOf("en")
+    }
 
     buildTypes {
         release {
@@ -47,11 +50,16 @@ android {
         resources {
             excludes += listOf(
                 "/DebugProbesKt.bin",
+                "/kotlin-tooling-metadata.json",
                 "/kotlin/**.kotlin_builtins",
                 "/kotlin/**.kotlin_metadata",
                 "/META-INF/**.kotlin_module",
                 "/META-INF/**.pro",
                 "/META-INF/**.version",
+                "/META-INF/INDEX.LIST",
+                "/META-INF/DEPENDENCIES",
+                "/META-INF/NOTICE*",
+                "/META-INF/com.android.tools/**",
                 "/META-INF/{AL2.0,LGPL2.1,LICENSE*}",
                 "/META-INF/versions/9/previous-**.bin",
             )
@@ -166,23 +174,3 @@ dependencies {
 
     debugImplementation(libs.leakcanary)
 }
-
-// using a task as a preBuild dependency instead of a function that takes some time insures that it runs
-// in /res are (almost) all languages that have a translated string is saved. this is safer and saves some time
-task("detectAndroidLocals") {
-    val langsList: MutableSet<String> = HashSet()
-
-    // in /res are (almost) all languages that have a translated string is saved. this is safer and saves some time
-    fileTree("src/main/res").visit {
-        if (this.file.path.endsWith("strings.xml") &&
-            this.file.canonicalFile.readText().contains("<string")
-        ) {
-            var languageCode = this.file.parentFile.name.replace("values-", "")
-            languageCode = if (languageCode == "values") "en" else languageCode
-            langsList.add(languageCode)
-        }
-    }
-    val langsListString = "{${langsList.sorted().joinToString(",") { "\"${it}\"" }}}"
-    android.defaultConfig.buildConfigField("String[]", "DETECTED_LOCALES", langsListString)
-}
-tasks.preBuild.dependsOn("detectAndroidLocals")

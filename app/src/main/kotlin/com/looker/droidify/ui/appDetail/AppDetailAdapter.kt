@@ -91,6 +91,8 @@ import com.looker.droidify.R.string as stringRes
 class AppDetailAdapter(private val callbacks: Callbacks) :
     StableRecyclerAdapter<AppDetailAdapter.ViewType, RecyclerView.ViewHolder>() {
 
+    private val permissionLocalCache = PackageItemResolver.LocalCache()
+
     companion object {
         private const val MAX_RELEASE_ITEMS = 5
         private const val RB_DEFINITION_URL = "https://reproducible-builds.org/docs/definition/"
@@ -1075,6 +1077,7 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
             .filter { (_, entry) -> entry.size >= 2 }
             .keys
 
+        val rblogsByHash = rblogs.associateBy { it.hash }
         val releaseItems = compatibleReleasePairs
             .map { (release, repository) ->
                 Item.ReleaseItem(
@@ -1082,7 +1085,7 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                     release = release,
                     selectedRepository = repository.id == productRepository.second.id,
                     showSignature = release.versionCode in versionsWithMultiSignature,
-                    reproducible = rblogs.find { it.hash == release.hash }.toReproducible(),
+                    reproducible = rblogsByHash[release.hash].toReproducible(),
                 )
             }
             .sortedByDescending { it.release.versionCode }
@@ -1639,10 +1642,9 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                         null
                     } ?: context.getMutatedIcon(drawableRes.ic_perm_device_information),
                 )
-                val localCache = PackageItemResolver.LocalCache()
                 val labels = item.permissions.map { permission ->
                     val labelFromPackage =
-                        PackageItemResolver.loadLabel(context, localCache, permission)
+                        PackageItemResolver.loadLabel(context, permissionLocalCache, permission)
                     val label = labelFromPackage ?: run {
                         val prefixes =
                             listOf("android.permission.", "com.android.browser.permission.")
@@ -1746,17 +1748,19 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                 when (item.reproducible) {
                     Reproducible.TRUE -> {
                         holder.rbBadge.isVisible = true
-                        holder.rbBadge.load(R.drawable.ic_verified)
+                        holder.rbBadge.imageTintList = null
+                        holder.rbBadge.setImageResource(R.drawable.ic_verified)
                     }
 
                     Reproducible.FALSE -> {
                         holder.rbBadge.isVisible = true
-                        holder.rbBadge.load(R.drawable.ic_verified_off)
+                        holder.rbBadge.imageTintList = null
+                        holder.rbBadge.setImageResource(R.drawable.ic_verified_off)
                     }
 
                     Reproducible.UNKNOWN -> {
                         holder.rbBadge.isVisible = true
-                        holder.rbBadge.load(R.drawable.ic_verified_off)
+                        holder.rbBadge.setImageResource(R.drawable.ic_verified_off)
                         holder.rbBadge.imageTintList =
                             context.getColorFromAttr(MaterialR.attr.colorTertiary)
                     }

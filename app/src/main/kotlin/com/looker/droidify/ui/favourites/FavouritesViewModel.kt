@@ -7,7 +7,9 @@ import com.looker.droidify.datastore.get
 import com.looker.droidify.model.ProductItem
 import com.looker.droidify.utility.common.extension.asStateFlow
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 
@@ -30,5 +32,5 @@ class FavouritesViewModel @Inject constructor(
                         this.canUpdate = product.canUpdate(installed)
                     }
                 }
-            }.asStateFlow(emptyList())
+            }.flowOn(Dispatchers.IO).asStateFlow(emptyList())
 }

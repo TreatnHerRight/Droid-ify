@@ -49,9 +49,9 @@ fun PackageManager.isSystemApplication(packageName: String): Boolean = try {
 
 fun PackageManager.getLauncherActivities(packageName: String): List<Pair<String, String>> {
     return queryIntentActivities(
-        Intent(Intent.ACTION_MAIN).addCategory(
-            Intent.CATEGORY_LAUNCHER,
-        ),
+        Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .setPackage(packageName),
         0,
     )
         .asSequence()
@@ -84,13 +84,11 @@ fun PackageManager.getApplicationInfoCompat(
 
 @Suppress("DEPRECATION")
 private val signaturesFlagCompat: Int
-    get() = (
-        if (SdkCheck.isPie) {
-            PackageManager.GET_SIGNING_CERTIFICATES
-        } else {
-            0
-        }
-        ) or PackageManager.GET_SIGNATURES
+    get() = if (SdkCheck.isPie) {
+        PackageManager.GET_SIGNING_CERTIFICATES
+    } else {
+        PackageManager.GET_SIGNATURES
+    }
 
 /**
  * Null [packageName] is not found

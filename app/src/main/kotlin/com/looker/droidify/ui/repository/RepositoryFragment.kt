@@ -72,6 +72,7 @@ class RepositoryFragment() : ScreenFragment() {
         super.onDestroyView()
 
         layout = null
+        _binding = null
         viewModel.unbindService(requireContext())
     }
 
@@ -81,6 +82,7 @@ class RepositoryFragment() : ScreenFragment() {
             if (repository == null) {
                 address.text.text = getString(stringRes.unknown)
             } else {
+                repoSwitch.setOnCheckedChangeListener(null)
                 repoSwitch.isChecked = repository.enabled
                 repoSwitch.setOnCheckedChangeListener { _, isChecked ->
                     viewModel.enabledRepository(isChecked)

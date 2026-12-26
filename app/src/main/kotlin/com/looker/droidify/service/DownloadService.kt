@@ -519,7 +519,16 @@ class DownloadService : ConnectionService<DownloadService.Binder>() {
         }
     }
 
+    private var lastProgressEmitNanos = 0L
+
     private fun updateCurrentState(state: State) {
+        if (state is State.Downloading) {
+            val now = System.nanoTime()
+            if (now - lastProgressEmitNanos < 100_000_000L) return
+            lastProgressEmitNanos = now
+        } else {
+            lastProgressEmitNanos = 0L
+        }
         _downloadState.update {
             val newQueue =
                 if (state.packageName in it.queue) {

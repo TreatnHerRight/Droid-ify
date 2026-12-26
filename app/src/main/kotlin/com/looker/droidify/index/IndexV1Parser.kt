@@ -107,8 +107,11 @@ object IndexV1Parser {
             ?: getAndCall("en", callback)
     }
 
-    private fun <T> Map<String, Localized>.findLocalized(callback: (Localized) -> T?): T? {
-        return getBestLocale(getLocales(Resources.getSystem().configuration))?.let { callback(it) }
+    private fun <T> Map<String, Localized>.findLocalized(
+        locales: LocaleListCompat,
+        callback: (Localized) -> T?,
+    ): T? {
+        return getBestLocale(locales)?.let { callback(it) }
     }
 
     private fun Map<String, Localized>.findString(
@@ -120,6 +123,7 @@ object IndexV1Parser {
 
     private fun Map<String, Localized>.findLocalizedString(
         fallback: String,
+        locales: LocaleListCompat,
         callback: (Localized) -> String,
     ): String {
         // In index-v1 a top-level name/summary/description overrides all localized values
@@ -127,28 +131,21 @@ object IndexV1Parser {
         // https://github.com/Droid-ify/client/issues/980
         if (fallback.isNotBlank()) return fallback.trim()
         // @BLumia: it's possible a key of a certain Localized object is empty, so we still need a fallback
-        return findLocalized { localized -> callback(localized).trim().nullIfEmpty() }
+        return findLocalized(locales) { localized -> callback(localized).trim().nullIfEmpty() }
             ?: findString("", callback).trim()
     }
 
     internal object DonateComparator : Comparator<Product.Donate> {
-        private val classes = listOf(
-            Regular::class,
-            Bitcoin::class,
-            Litecoin::class,
-            Liberapay::class,
-            OpenCollective::class,
-        )
-
-        override fun compare(donate1: Product.Donate, donate2: Product.Donate): Int {
-            val index1 = classes.indexOf(donate1::class)
-            val index2 = classes.indexOf(donate2::class)
-            return when {
-                index1 >= 0 && index2 == -1 -> -1
-                index2 >= 0 && index1 == -1 -> 1
-                else -> index1.compareTo(index2)
-            }
+        private fun ordinal(donate: Product.Donate): Int = when (donate) {
+            is Regular -> 0
+            is Bitcoin -> 1
+            is Litecoin -> 2
+            is Liberapay -> 3
+            is OpenCollective -> 4
         }
+
+        override fun compare(donate1: Product.Donate, donate2: Product.Donate): Int =
+            ordinal(donate1).compareTo(ordinal(donate2))
     }
 
     private const val DICT_REPO = "repo"
@@ -163,65 +160,67 @@ object IndexV1Parser {
     private const val KEY_REPO_TIME = "timestamp"
 
     fun parse(repositoryId: Long, inputStream: InputStream, callback: Callback) {
-        val jsonParser = Json.factory.createParser(inputStream)
-        if (jsonParser.nextToken() != JsonToken.START_OBJECT) {
-            jsonParser.illegal()
-        } else {
-            jsonParser.forEachKey { key ->
-                when {
-                    key.dictionary(DICT_REPO) -> {
-                        var address = ""
-                        var mirrors = emptyList<String>()
-                        var name = ""
-                        var description = ""
-                        var version = 0
-                        var timestamp = 0L
-                        forEachKey {
-                            when {
-                                it.string(KEY_REPO_ADDRESS) -> address = valueAsString
-                                it.array(KEY_REPO_MIRRORS) ->
-                                    mirrors =
-                                        collectDistinctNotEmptyStrings()
+        val locales = getLocales(Resources.getSystem().configuration)
+        Json.factory.createParser(inputStream).use { jsonParser ->
+            if (jsonParser.nextToken() != JsonToken.START_OBJECT) {
+                jsonParser.illegal()
+            } else {
+                jsonParser.forEachKey { key ->
+                    when {
+                        key.dictionary(DICT_REPO) -> {
+                            var address = ""
+                            var mirrors = emptyList<String>()
+                            var name = ""
+                            var description = ""
+                            var version = 0
+                            var timestamp = 0L
+                            forEachKey {
+                                when {
+                                    it.string(KEY_REPO_ADDRESS) -> address = valueAsString
+                                    it.array(KEY_REPO_MIRRORS) ->
+                                        mirrors =
+                                            collectDistinctNotEmptyStrings()
 
-                                it.string(KEY_REPO_NAME) -> name = valueAsString
-                                it.string(KEY_REPO_DESC) -> description = valueAsString
-                                it.number(KEY_REPO_VER) -> version = valueAsInt
-                                it.number(KEY_REPO_TIME) -> timestamp = valueAsLong
-                                else -> skipChildren()
+                                    it.string(KEY_REPO_NAME) -> name = valueAsString
+                                    it.string(KEY_REPO_DESC) -> description = valueAsString
+                                    it.number(KEY_REPO_VER) -> version = valueAsInt
+                                    it.number(KEY_REPO_TIME) -> timestamp = valueAsLong
+                                    else -> skipChildren()
+                                }
                             }
+                            val realMirrors = (
+                                if (address.isNotEmpty()) {
+                                    listOf(address)
+                                } else {
+                                    emptyList()
+                                }
+                                ) + mirrors
+                            callback.onRepository(
+                                mirrors = realMirrors.distinct(),
+                                name = name,
+                                description = description,
+                                version = version,
+                                timestamp = timestamp,
+                            )
                         }
-                        val realMirrors = (
-                            if (address.isNotEmpty()) {
-                                listOf(address)
+
+                        key.array(DICT_PRODUCT) -> forEach(JsonToken.START_OBJECT) {
+                            val product = parseProduct(repositoryId, locales)
+                            callback.onProduct(product)
+                        }
+
+                        key.dictionary(DICT_RELEASE) -> forEachKey {
+                            if (it.token == JsonToken.START_ARRAY) {
+                                val packageName = it.key
+                                val releases = collectNotNull(JsonToken.START_OBJECT) { parseRelease() }
+                                callback.onReleases(packageName, releases)
                             } else {
-                                emptyList()
+                                skipChildren()
                             }
-                            ) + mirrors
-                        callback.onRepository(
-                            mirrors = realMirrors.distinct(),
-                            name = name,
-                            description = description,
-                            version = version,
-                            timestamp = timestamp,
-                        )
-                    }
-
-                    key.array(DICT_PRODUCT) -> forEach(JsonToken.START_OBJECT) {
-                        val product = parseProduct(repositoryId)
-                        callback.onProduct(product)
-                    }
-
-                    key.dictionary(DICT_RELEASE) -> forEachKey {
-                        if (it.token == JsonToken.START_ARRAY) {
-                            val packageName = it.key
-                            val releases = collectNotNull(JsonToken.START_OBJECT) { parseRelease() }
-                            callback.onReleases(packageName, releases)
-                        } else {
-                            skipChildren()
                         }
-                    }
 
-                    else -> skipChildren()
+                        else -> skipChildren()
+                    }
                 }
             }
         }
@@ -259,7 +258,10 @@ object IndexV1Parser {
     private const val KEY_PRODUCT_TV_SCREENSHOTS = "tvScreenshots"
     private const val KEY_PRODUCT_VIDEO = "video"
 
-    private fun JsonParser.parseProduct(repositoryId: Long): Product {
+    private fun JsonParser.parseProduct(
+        repositoryId: Long,
+        locales: LocaleListCompat,
+    ): Product {
         var packageName = ""
         var nameFallback = ""
         var summaryFallback = ""
@@ -380,15 +382,15 @@ object IndexV1Parser {
                 else -> skipChildren()
             }
         }
-        val name = localizedMap.findLocalizedString(nameFallback) { it.name }
-        val summary = localizedMap.findLocalizedString(summaryFallback) { it.summary }
+        val name = localizedMap.findLocalizedString(nameFallback, locales) { it.name }
+        val summary = localizedMap.findLocalizedString(summaryFallback, locales) { it.summary }
         val description =
-            localizedMap.findLocalizedString(descriptionFallback) { it.description }.replace(
+            localizedMap.findLocalizedString(descriptionFallback, locales) { it.description }.replace(
                 "\n",
                 "<br/>",
             )
-        val whatsNew = localizedMap.findLocalizedString("") { it.whatsNew }
-        val metadataIcon = localizedMap.findLocalizedString("") { it.metadataIcon }.ifEmpty {
+        val whatsNew = localizedMap.findLocalizedString("", locales) { it.whatsNew }
+        val metadataIcon = localizedMap.findLocalizedString("", locales) { it.metadataIcon }.ifEmpty {
             localizedMap.firstNotNullOfOrNull { it.value.metadataIcon }.orEmpty()
         }
         val screenshotPairs =

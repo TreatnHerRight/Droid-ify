@@ -29,6 +29,25 @@ class RepositoriesAdapter(
         val repoState = itemView.repositoryState
 
         var isChecked = false
+        val onSurfaceTint: ColorStateList
+        val surfaceContainerTint: ColorStateList
+
+        init {
+            onSurfaceTint = ColorStateList.valueOf(
+                MaterialColors.getColor(
+                    itemView.root,
+                    com.google.android.material.R.attr.colorOnSurface,
+                    Color.BLACK,
+                ),
+            )
+            surfaceContainerTint = ColorStateList.valueOf(
+                MaterialColors.getColor(
+                    itemView.root,
+                    com.google.android.material.R.attr.colorSurfaceContainer,
+                    Color.WHITE,
+                ),
+            )
+        }
     }
 
     override val viewTypeClass: Class<ViewType>
@@ -71,24 +90,13 @@ class RepositoriesAdapter(
         holder.repoName.text = repository.name
         holder.repoDesc.text = repository.description.trim()
 
-        val colorOnSurface = MaterialColors.getColor(
-            holder.itemView,
-            com.google.android.material.R.attr.colorOnSurface,
-            Color.BLACK,
-        )
-        val colorSurfaceContainer = MaterialColors.getColor(
-            holder.itemView,
-            com.google.android.material.R.attr.colorSurfaceContainer,
-            Color.WHITE,
-        )
-
         holder.isChecked = repository.enabled
         if (holder.isChecked) {
-            holder.repoState.imageTintList = ColorStateList.valueOf(colorSurfaceContainer)
-            holder.repoState.backgroundTintList = ColorStateList.valueOf(colorOnSurface)
+            holder.repoState.imageTintList = holder.surfaceContainerTint
+            holder.repoState.backgroundTintList = holder.onSurfaceTint
         } else {
-            holder.repoState.imageTintList = ColorStateList.valueOf(colorOnSurface)
-            holder.repoState.backgroundTintList = ColorStateList.valueOf(colorSurfaceContainer)
+            holder.repoState.imageTintList = holder.onSurfaceTint
+            holder.repoState.backgroundTintList = holder.surfaceContainerTint
         }
 
         holder.repoIcon.load(repository.address + "/icons/icon.png") {

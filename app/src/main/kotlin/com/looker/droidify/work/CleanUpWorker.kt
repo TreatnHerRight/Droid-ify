@@ -33,14 +33,18 @@ class CleanUpWorker @AssistedInject constructor(
             workManager.cancelUniqueWork(TAG)
         }
 
-        fun scheduleCleanup(context: Context, duration: Duration) {
+        fun scheduleCleanup(
+            context: Context,
+            duration: Duration,
+            policy: ExistingPeriodicWorkPolicy = ExistingPeriodicWorkPolicy.UPDATE,
+        ) {
             val workManager = WorkManager.getInstance(context)
             val cleanup = PeriodicWorkRequestBuilder<CleanUpWorker>(duration.toJavaDuration())
                 .build()
 
             workManager.enqueueUniquePeriodicWork(
                 TAG,
-                ExistingPeriodicWorkPolicy.UPDATE,
+                policy,
                 cleanup,
             )
             Log.i(TAG, "Periodic work enqueued with duration: $duration")

@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteStatement
 import android.os.CancellationSignal
 import androidx.core.database.sqlite.transaction
 import com.fasterxml.jackson.core.JsonGenerator
@@ -235,10 +236,20 @@ object Database {
         awaitClose { dataObservable(false, callback) }
     }.flowOn(Dispatchers.IO)
 
+    private fun serializeToBytes(
+        outputStream: ByteArrayOutputStream,
+        callback: JsonGenerator.() -> Unit,
+    ): ByteArray {
+        outputStream.reset()
+        Json.factory.createGenerator(outputStream).use { it.writeDictionary(callback) }
+        return outputStream.toByteArray()
+    }
+
     private fun notifyChanged(vararg subjects: Subject) {
-        synchronized(observers) {
-            subjects.asSequence().mapNotNull { observers[it] }.flatten().forEach { it() }
+        val snapshot = synchronized(observers) {
+            subjects.asSequence().mapNotNull { observers[it] }.flatten().toList()
         }
+        snapshot.forEach { it() }
     }
 
     private fun SQLiteDatabase.insertOrReplace(
@@ -413,28 +424,30 @@ object Database {
         }
 
         fun cleanup(removedRepos: Map<Long, Boolean>) {
-            val result = removedRepos.map { (id, isDeleted) ->
-                val idsString = id.toString()
-                val productsCount = db.delete(
-                    Schema.Product.name,
-                    "${Schema.Product.ROW_REPOSITORY_ID} IN ($idsString)",
-                    null,
-                )
-                val categoriesCount = db.delete(
-                    Schema.Category.name,
-                    "${Schema.Category.ROW_REPOSITORY_ID} IN ($idsString)",
-                    null,
-                )
-                if (isDeleted) {
-                    db.delete(
-                        Schema.Repository.name,
-                        "${Schema.Repository.ROW_ID} IN ($id)",
+            val anyDeleted = db.transaction {
+                removedRepos.any { (id, isDeleted) ->
+                    val idsString = id.toString()
+                    val productsCount = db.delete(
+                        Schema.Product.name,
+                        "${Schema.Product.ROW_REPOSITORY_ID} IN ($idsString)",
                         null,
                     )
+                    val categoriesCount = db.delete(
+                        Schema.Category.name,
+                        "${Schema.Category.ROW_REPOSITORY_ID} IN ($idsString)",
+                        null,
+                    )
+                    if (isDeleted) {
+                        db.delete(
+                            Schema.Repository.name,
+                            "${Schema.Repository.ROW_ID} IN ($id)",
+                            null,
+                        )
+                    }
+                    productsCount != 0 || categoriesCount != 0
                 }
-                productsCount != 0 || categoriesCount != 0
             }
-            if (result.any { it }) {
+            if (anyDeleted) {
                 notifyChanged(Subject.Products)
             }
         }
@@ -492,9 +505,10 @@ object Database {
                     section = ProductItem.Section.All,
                     order = SortOrder.NAME,
                     signal = null,
-                ).use {
-                    it.asSequence()
-                        .map(ProductAdapter::transformItem)
+                ).use { cursor ->
+                    val indices = ItemIndices(cursor)
+                    cursor.asSequence()
+                        .map { transformItem(it, indices) }
                         .toList()
                 }
             }
@@ -668,31 +682,35 @@ object Database {
                 }
         }
 
+        class ItemIndices(cursor: Cursor) {
+            val dataItemIndex = cursor.getColumnIndexOrThrow(Schema.Product.ROW_DATA_ITEM)
+            val repositoryIdIndex = cursor.getColumnIndexOrThrow(Schema.Product.ROW_REPOSITORY_ID)
+            val packageNameIndex = cursor.getColumnIndexOrThrow(Schema.Product.ROW_PACKAGE_NAME)
+            val nameIndex = cursor.getColumnIndexOrThrow(Schema.Product.ROW_NAME)
+            val summaryIndex = cursor.getColumnIndexOrThrow(Schema.Product.ROW_SUMMARY)
+            val installedVersionIndex = cursor.getColumnIndexOrThrow(Schema.Installed.ROW_VERSION)
+            val compatibleIndex = cursor.getColumnIndexOrThrow(Schema.Product.ROW_COMPATIBLE)
+            val canUpdateIndex = cursor.getColumnIndexOrThrow(Schema.Synthetic.ROW_CAN_UPDATE)
+            val matchRankIndex = cursor.getColumnIndexOrThrow(Schema.Synthetic.ROW_MATCH_RANK)
+        }
+
         fun transformPackageName(cursor: Cursor): String {
             return cursor.getString(cursor.getColumnIndexOrThrow(Schema.Product.ROW_PACKAGE_NAME))
         }
 
-        fun transformItem(cursor: Cursor): ProductItem {
-            return cursor.getBlob(cursor.getColumnIndexOrThrow(Schema.Product.ROW_DATA_ITEM))
+        fun transformItem(cursor: Cursor, indices: ItemIndices = ItemIndices(cursor)): ProductItem {
+            return cursor.getBlob(indices.dataItemIndex)
                 .jsonParse {
                     it.productItem().apply {
-                        this.repositoryId = cursor
-                            .getLong(cursor.getColumnIndexOrThrow(Schema.Product.ROW_REPOSITORY_ID))
-                        this.packageName = cursor
-                            .getString(cursor.getColumnIndexOrThrow(Schema.Product.ROW_PACKAGE_NAME))
-                        this.name = cursor
-                            .getString(cursor.getColumnIndexOrThrow(Schema.Product.ROW_NAME))
-                        this.summary = cursor
-                            .getString(cursor.getColumnIndexOrThrow(Schema.Product.ROW_SUMMARY))
-                        this.installedVersion = cursor
-                            .getString(cursor.getColumnIndexOrThrow(Schema.Installed.ROW_VERSION))
-                            .orEmpty()
-                        this.compatible = cursor
-                            .getInt(cursor.getColumnIndexOrThrow(Schema.Product.ROW_COMPATIBLE)) != 0
-                        this.canUpdate = cursor
-                            .getInt(cursor.getColumnIndexOrThrow(Schema.Synthetic.ROW_CAN_UPDATE)) != 0
-                        this.matchRank = cursor
-                            .getInt(cursor.getColumnIndexOrThrow(Schema.Synthetic.ROW_MATCH_RANK))
+                        this.repositoryId = cursor.getLong(indices.repositoryIdIndex)
+                        this.packageName = cursor.getString(indices.packageNameIndex)
+                        this.name = cursor.getString(indices.nameIndex)
+                        this.summary = cursor.getString(indices.summaryIndex)
+                        this.installedVersion =
+                            cursor.getString(indices.installedVersionIndex).orEmpty()
+                        this.compatible = cursor.getInt(indices.compatibleIndex) != 0
+                        this.canUpdate = cursor.getInt(indices.canUpdateIndex) != 0
+                        this.matchRank = cursor.getInt(indices.matchRankIndex)
                     }
                 }
         }
@@ -837,43 +855,52 @@ object Database {
         }
 
         fun putTemporary(products: List<Product>) {
+            val productSql = "INSERT OR REPLACE INTO ${Schema.Product.temporaryName} (" +
+                "${Schema.Product.ROW_REPOSITORY_ID}, ${Schema.Product.ROW_PACKAGE_NAME}, " +
+                "${Schema.Product.ROW_NAME}, ${Schema.Product.ROW_SUMMARY}, " +
+                "${Schema.Product.ROW_DESCRIPTION}, ${Schema.Product.ROW_ADDED}, " +
+                "${Schema.Product.ROW_UPDATED}, ${Schema.Product.ROW_VERSION_CODE}, " +
+                "${Schema.Product.ROW_SIGNATURES}, ${Schema.Product.ROW_COMPATIBLE}, " +
+                "${Schema.Product.ROW_DATA}, ${Schema.Product.ROW_DATA_ITEM}" +
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            val categorySql = "INSERT OR REPLACE INTO ${Schema.Category.temporaryName} (" +
+                "${Schema.Category.ROW_REPOSITORY_ID}, ${Schema.Category.ROW_PACKAGE_NAME}, " +
+                "${Schema.Category.ROW_NAME}" +
+                ") VALUES (?, ?, ?)"
             db.transaction {
-                for (product in products) {
-                    // Format signatures like ".signature1.signature2." for easier select
-                    val signatures = product.signatures.joinToString { ".$it" }
-                        .let { if (it.isNotEmpty()) "$it." else "" }
-                    db.insertOrReplace(
-                        true,
-                        Schema.Product.temporaryName,
-                        ContentValues().apply {
-                            put(Schema.Product.ROW_REPOSITORY_ID, product.repositoryId)
-                            put(Schema.Product.ROW_PACKAGE_NAME, product.packageName)
-                            put(Schema.Product.ROW_NAME, product.name)
-                            put(Schema.Product.ROW_SUMMARY, product.summary)
-                            put(Schema.Product.ROW_DESCRIPTION, product.description)
-                            put(Schema.Product.ROW_ADDED, product.added)
-                            put(Schema.Product.ROW_UPDATED, product.updated)
-                            put(Schema.Product.ROW_VERSION_CODE, product.versionCode)
-                            put(Schema.Product.ROW_SIGNATURES, signatures)
-                            put(Schema.Product.ROW_COMPATIBLE, if (product.compatible) 1 else 0)
-                            put(Schema.Product.ROW_DATA, jsonGenerate(product::serialize))
-                            put(
-                                Schema.Product.ROW_DATA_ITEM,
-                                jsonGenerate(product.item()::serialize),
-                            )
-                        },
-                    )
-                    for (category in product.categories) {
-                        db.insertOrReplace(
-                            true,
-                            Schema.Category.temporaryName,
-                            ContentValues().apply {
-                                put(Schema.Category.ROW_REPOSITORY_ID, product.repositoryId)
-                                put(Schema.Category.ROW_PACKAGE_NAME, product.packageName)
-                                put(Schema.Category.ROW_NAME, category)
-                            },
-                        )
+                val productStmt: SQLiteStatement = db.compileStatement(productSql)
+                val categoryStmt: SQLiteStatement = db.compileStatement(categorySql)
+                val jsonStream = ByteArrayOutputStream(4096)
+                try {
+                    for (product in products) {
+                        // Format signatures like ".signature1.signature2." for easier select
+                        val signatures = product.signatures.joinToString(separator = "") { ".$it" }
+                            .let { if (it.isNotEmpty()) "$it." else "" }
+                        productStmt.clearBindings()
+                        productStmt.bindLong(1, product.repositoryId)
+                        productStmt.bindString(2, product.packageName)
+                        productStmt.bindString(3, product.name)
+                        productStmt.bindString(4, product.summary)
+                        productStmt.bindString(5, product.description)
+                        productStmt.bindLong(6, product.added)
+                        productStmt.bindLong(7, product.updated)
+                        productStmt.bindLong(8, product.versionCode)
+                        productStmt.bindString(9, signatures)
+                        productStmt.bindLong(10, if (product.compatible) 1L else 0L)
+                        productStmt.bindBlob(11, serializeToBytes(jsonStream, product::serialize))
+                        productStmt.bindBlob(12, serializeToBytes(jsonStream, product.item()::serialize))
+                        productStmt.executeInsert()
+                        for (category in product.categories) {
+                            categoryStmt.clearBindings()
+                            categoryStmt.bindLong(1, product.repositoryId)
+                            categoryStmt.bindString(2, product.packageName)
+                            categoryStmt.bindString(3, category)
+                            categoryStmt.executeInsert()
+                        }
                     }
+                } finally {
+                    productStmt.close()
+                    categoryStmt.close()
                 }
             }
         }
@@ -926,7 +953,10 @@ object Database {
             return db.query(
                 Schema.RBLog.name,
                 selection = Pair("${Schema.RBLog.ROW_PACKAGE_NAME} = ?", arrayOf(packageName)),
-            ).use { it.asSequence().map(::transform).toList() }
+            ).use { cursor ->
+                val indices = RBLogIndices(cursor)
+                cursor.asSequence().map { transform(it, indices) }.toList()
+            }
         }
 
         fun upsert(logs: List<RBLog>) {
@@ -957,30 +987,37 @@ object Database {
             put(Schema.RBLog.ROW_ERROR, error)
         }
 
-        private fun transform(cursor: Cursor): RBLog {
+        private class RBLogIndices(cursor: Cursor) {
+            val hashIndex = cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_HASH)
+            val repositoryIndex = cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_REPOSITORY)
+            val apkUrlIndex = cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_APK_URL)
+            val packageNameIndex = cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_PACKAGE_NAME)
+            val versionCodeIndex = cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_VERSION_CODE)
+            val versionNameIndex = cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_VERSION_NAME)
+            val tagIndex = cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_TAG)
+            val commitIndex = cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_COMMIT)
+            val timestampIndex = cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_TIMESTAMP)
             val reproducibleIndex = cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_REPRODUCIBLE)
             val errorIndex = cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_ERROR)
+        }
+
+        private fun transform(cursor: Cursor, indices: RBLogIndices): RBLog {
             return RBLog(
-                hash = cursor.getString(cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_HASH)),
-                repository = cursor
-                    .getString(cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_REPOSITORY)),
-                apkUrl = cursor.getString(cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_APK_URL)),
-                packageName = cursor
-                    .getString(cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_PACKAGE_NAME)),
-                versionCode = cursor
-                    .getInt(cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_VERSION_CODE)),
-                versionName = cursor
-                    .getString(cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_VERSION_NAME)),
-                tag = cursor.getString(cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_TAG)),
-                commit = cursor.getString(cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_COMMIT)),
-                timestamp = cursor
-                    .getLong(cursor.getColumnIndexOrThrow(Schema.RBLog.ROW_TIMESTAMP)),
-                reproducible = if (cursor.isNull(reproducibleIndex)) {
+                hash = cursor.getString(indices.hashIndex),
+                repository = cursor.getString(indices.repositoryIndex),
+                apkUrl = cursor.getString(indices.apkUrlIndex),
+                packageName = cursor.getString(indices.packageNameIndex),
+                versionCode = cursor.getInt(indices.versionCodeIndex),
+                versionName = cursor.getString(indices.versionNameIndex),
+                tag = cursor.getString(indices.tagIndex),
+                commit = cursor.getString(indices.commitIndex),
+                timestamp = cursor.getLong(indices.timestampIndex),
+                reproducible = if (cursor.isNull(indices.reproducibleIndex)) {
                     null
                 } else {
-                    cursor.getInt(reproducibleIndex) != 0
+                    cursor.getInt(indices.reproducibleIndex) != 0
                 },
-                error = if (cursor.isNull(errorIndex)) null else cursor.getString(errorIndex),
+                error = if (cursor.isNull(indices.errorIndex)) null else cursor.getString(indices.errorIndex),
             )
         }
     }

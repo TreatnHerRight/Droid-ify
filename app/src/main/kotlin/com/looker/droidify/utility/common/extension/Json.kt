@@ -80,7 +80,14 @@ fun JsonParser.collectNotNullStrings(): List<String> {
 }
 
 fun JsonParser.collectDistinctNotEmptyStrings(): List<String> {
-    return collectNotNullStrings().asSequence().filter { it.isNotEmpty() }.distinct().toList()
+    val result = LinkedHashSet<String>()
+    forEach(JsonToken.VALUE_STRING) {
+        val value = valueAsString
+        if (value.isNotEmpty()) {
+            result.add(value)
+        }
+    }
+    return result.toList()
 }
 
 fun <T> JsonParser.parseDictionary(callback: JsonParser.() -> T): T {

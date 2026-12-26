@@ -44,6 +44,11 @@ class DatabaseHelper(context: Context) :
         this.updated = true
     }
 
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        db.enableWriteAheadLogging()
+    }
+
     override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // Handle database downgrades if needed
         onUpgrade(db, oldVersion, newVersion)

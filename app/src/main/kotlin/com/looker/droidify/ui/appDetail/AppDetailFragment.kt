@@ -118,7 +118,14 @@ class AppDetailFragment() : ScreenFragment(), AppDetailAdapter.Callbacks {
         serviceClass = DownloadService::class.java,
         onBind = { _, binder ->
             viewLifecycleOwner.lifecycleScope.launch {
-                binder.downloadState.collect(::updateDownloadState)
+                binder.downloadState.collect { state ->
+                    if (state.currentItem.packageName == viewModel.packageName ||
+                        viewModel.packageName in state.queue ||
+                        downloading
+                    ) {
+                        updateDownloadState(state)
+                    }
+                }
             }
         },
     )

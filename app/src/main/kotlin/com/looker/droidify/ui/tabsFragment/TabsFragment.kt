@@ -53,6 +53,11 @@ import com.looker.droidify.widget.DividerConfiguration
 import com.looker.droidify.widget.FocusSearchView
 import com.looker.droidify.widget.StableRecyclerAdapter
 import com.looker.droidify.widget.addDivider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import dagger.hilt.android.AndroidEntryPoint
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -171,9 +176,15 @@ class TabsFragment : ScreenFragment() {
                         return true
                     }
 
+                    private var searchDebounceJob: Job? = null
+
                     override fun onQueryTextChange(newText: String?): Boolean {
                         if (isResumed) {
-                            setSearchQuery(newText)
+                            searchDebounceJob?.cancel()
+                            searchDebounceJob = viewLifecycleOwner.lifecycleScope.launch {
+                                delay(150)
+                                setSearchQuery(newText)
+                            }
                         }
                         return true
                     }
@@ -254,12 +265,14 @@ class TabsFragment : ScreenFragment() {
         toolbar.post {
             toolbar.findViewById<View>(R.id.toolbar_sync)?.setOnLongClickListener { view ->
                 Toast.makeText(view.context, stringRes.sync_repositories, Toast.LENGTH_SHORT).show()
-                Database.RepositoryAdapter.getAll().forEach {
-                    if (it.lastModified.isNotEmpty() || it.entityTag.isNotEmpty()) {
-                        Database.RepositoryAdapter.put(it.copy(lastModified = "", entityTag = ""))
-                    }
-                }
                 viewLifecycleOwner.lifecycleScope.launch {
+                    withContext(Dispatchers.IO) {
+                        Database.RepositoryAdapter.getAll().forEach {
+                            if (it.lastModified.isNotEmpty() || it.entityTag.isNotEmpty()) {
+                                Database.RepositoryAdapter.put(it.copy(lastModified = "", entityTag = ""))
+                            }
+                        }
+                    }
                     viewModel.resetPrivacyFetchTimestamps()
                     syncConnection.binder?.sync(SyncService.SyncRequest.FORCE)
                 }

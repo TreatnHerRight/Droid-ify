@@ -258,10 +258,10 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setAutoBackupTreeUri(uri: Uri?) {
-        autoBackupManager.setTreeUri(uri)
-        if (uri != null) {
-            autoBackupManager.setEnabled(true)
-            viewModelScope.launch {
+        viewModelScope.launch {
+            autoBackupManager.setTreeUri(uri)
+            if (uri != null) {
+                autoBackupManager.setEnabled(true)
                 autoBackupManager.performBackup(settingsRepository.getInitial())
             }
         }

@@ -3,6 +3,7 @@ package com.looker.droidify.work
 import android.content.Context
 import android.util.Log
 import androidx.hilt.work.HiltWorker
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -27,7 +28,12 @@ class AutoBackupWorker @AssistedInject constructor(
         private const val TAG = "AutoBackupWorker"
 
         fun scheduleDaily(context: Context) {
-            val request = PeriodicWorkRequestBuilder<AutoBackupWorker>(24, TimeUnit.HOURS).build()
+            val constraints = Constraints.Builder()
+                .setRequiresBatteryNotLow(true)
+                .build()
+            val request = PeriodicWorkRequestBuilder<AutoBackupWorker>(24, TimeUnit.HOURS)
+                .setConstraints(constraints)
+                .build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 TAG,
                 ExistingPeriodicWorkPolicy.KEEP,
@@ -42,8 +48,12 @@ class AutoBackupWorker @AssistedInject constructor(
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        autoBackupManager.initialize()
         if (!autoBackupManager.isEnabled()) return@withContext Result.success()
-        val ok = autoBackupManager.performBackup(settingsRepository.getInitial())
-        if (ok) Result.success() else Result.retry()
+        when (autoBackupManager.performBackup(settingsRepository.getInitial())) {
+            AutoBackupManager.BackupOutcome.Success -> Result.success()
+            AutoBackupManager.BackupOutcome.TransientFailure -> Result.retry()
+            AutoBackupManager.BackupOutcome.PermanentFailure -> Result.failure()
+        }
     }
 }

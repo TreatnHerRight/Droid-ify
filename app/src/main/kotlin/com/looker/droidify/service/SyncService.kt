@@ -78,7 +78,10 @@ class SyncService : ConnectionService<SyncService.Binder>() {
 
         private const val ACTION_CANCEL = "${BuildConfig.APPLICATION_ID}.intent.action.CANCEL"
 
-        val syncState = MutableSharedFlow<State>()
+        val syncState = MutableSharedFlow<State>(
+            extraBufferCapacity = 1,
+            onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
+        )
 
         fun forceSyncAll(context: Context) {
             Database.RepositoryAdapter.getAll().forEach {
@@ -555,16 +558,14 @@ class SyncService : ConnectionService<SyncService.Binder>() {
                 repository,
                 settings.unstableUpdate,
             ) { stage, progress, total ->
-                launch {
-                    syncState.emit(
-                        State.Syncing(
-                            appName = repository.name,
-                            stage = stage,
-                            read = DataSize(progress),
-                            total = total?.let { DataSize(it) },
-                        ),
-                    )
-                }
+                syncState.tryEmit(
+                    State.Syncing(
+                        appName = repository.name,
+                        stage = stage,
+                        read = DataSize(progress),
+                        total = total?.let { DataSize(it) },
+                    ),
+                )
             }
             isNewlyModified = when (response) {
                 is Result.Error -> {

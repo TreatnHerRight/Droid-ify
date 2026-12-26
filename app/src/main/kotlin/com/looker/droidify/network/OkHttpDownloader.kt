@@ -87,15 +87,25 @@ internal class OkHttpDownloader(
         block: ProgressListener?,
     ) = withContext(dispatcher) {
         var totalRead = 0L
+        var lastNotifyNanos = 0L
+        var lastNotifiedRead = -1L
+        val reportedTotal = contentLength?.let { DataSize(it + alreadyRead) }
         while (true) {
-            val read = read(sink.buffer, DEFAULT_BUFFER_SIZE.toLong())
+            val read = read(sink.buffer, 64 * 1024L)
             if (read == -1L) break
             sink.emitCompleteSegments()
             totalRead += read
-            block?.invoke(
-                DataSize(totalRead + alreadyRead),
-                contentLength?.let { DataSize(it + alreadyRead) },
-            )
+            if (block != null) {
+                val now = System.nanoTime()
+                if (now - lastNotifyNanos >= 100_000_000L) {
+                    lastNotifyNanos = now
+                    lastNotifiedRead = totalRead
+                    block.invoke(DataSize(totalRead + alreadyRead), reportedTotal)
+                }
+            }
+        }
+        if (block != null && totalRead > 0 && totalRead != lastNotifiedRead) {
+            block.invoke(DataSize(totalRead + alreadyRead), reportedTotal)
         }
     }
 }

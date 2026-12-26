@@ -27,6 +27,8 @@ import dagger.assisted.AssistedInject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.decodeFromStream
 import java.util.*
 import kotlin.time.ExperimentalTime
 
@@ -39,7 +41,7 @@ class RBLogWorker @AssistedInject constructor(
     private val downloader: Downloader,
 ) : CoroutineWorker(context, params) {
 
-    @OptIn(ExperimentalTime::class)
+    @OptIn(ExperimentalTime::class, ExperimentalSerializationApi::class)
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val settings = settingsRepository.getInitial()
         if (!settings.rbLogsEnabled) {
@@ -65,6 +67,7 @@ class RBLogWorker @AssistedInject constructor(
         try {
             val lastModified = settings.lastRbLogFetch
             for (mirror in ordered) {
+                target.delete()
                 val url = mirror.rbLogUrl()
                 val response = downloader.downloadToFile(
                     url = url,
@@ -83,9 +86,9 @@ class RBLogWorker @AssistedInject constructor(
                     val notification = context.createRbNotification()
                     setForegroundAsync(notification.toForegroundInfo(Constants.NOTIFICATION_ID_RB_DOWNLOAD))
 
-                    val logs = JsonParser
-                        .decodeFromString<Map<String, List<RBData>>>(target.readText())
-                        .toLogs()
+                    val logs = target.inputStream().buffered().use { stream ->
+                        JsonParser.decodeFromStream<Map<String, List<RBData>>>(stream)
+                    }.toLogs()
 
                     privacyRepository.upsertRBLogs(
                         lastModified = response.lastModified ?: Date(),

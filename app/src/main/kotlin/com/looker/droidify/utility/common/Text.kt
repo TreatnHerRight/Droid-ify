@@ -20,10 +20,13 @@ fun Any.log(
     Log.println(type, tag, message.toString())
 }
 
-fun formatDate(millis: Long): String = DateFormat
-    .getDateInstance(DateFormat.SHORT)
-    .apply { timeZone = UTC }
-    .format(Date(millis))
+private val SHORT_UTC_DATE_FORMAT = object : ThreadLocal<DateFormat>() {
+    override fun initialValue(): DateFormat = DateFormat
+        .getDateInstance(DateFormat.SHORT)
+        .apply { timeZone = UTC }
+}
+
+fun formatDate(millis: Long): String = SHORT_UTC_DATE_FORMAT.get()!!.format(Date(millis))
 
 fun monthlyFileNamesSince(since: Long?): List<String> = buildList {
     val calendar = Calendar.getInstance(UTC)
